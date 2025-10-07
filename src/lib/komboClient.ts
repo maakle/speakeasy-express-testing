@@ -25,119 +25,117 @@ export interface KomboResponse<T> {
   pageSize?: number;
 }
 
-export interface KomboClientConfig {
-  apiKey: string;
-  integrationId: string;
+// Single client instance - initialized once
+let client: Kombo | null = null;
+let isInitialized = false;
+
+// Configuration validation function
+function validateConfiguration(apiKey: string): boolean {
+  const missingConfig: string[] = [];
+  
+  if (!apiKey || apiKey === 'your_api_key_here') {
+    missingConfig.push('KOMBO_API_KEY');
+  }
+
+  if (missingConfig.length > 0) {
+    console.warn(`Kombo client not configured. Missing: ${missingConfig.join(', ')}`);
+    return false;
+  }
+
+  return true;
 }
 
-export class KomboClient {
-  private client: Kombo | null = null;
-  private apiKey: string;
-  private integrationId: string;
-  private isConfigured: boolean;
-
-  constructor() {
-    this.apiKey = process.env.KOMBO_API_KEY || '';
-    this.integrationId = process.env.KOMBO_INTEGRATION_ID || '';
-    this.isConfigured = this.validateConfiguration();
-    
-    if (this.isConfigured) {
-      this.initializeClient();
-    }
+// Initialize client once
+function initializeClient(): void {
+  if (isInitialized) return;
+  
+  const apiKey = process.env.KOMBO_API_KEY || '';
+  
+  if (!validateConfiguration(apiKey)) {
+    isInitialized = true; 
+    return;
   }
 
-  private validateConfiguration(): boolean {
-    const missingConfig: string[] = [];
-    
-    if (!this.apiKey || this.apiKey === 'your_api_key_here') {
-      missingConfig.push('KOMBO_API_KEY');
-    }
-    
-    if (!this.integrationId || this.integrationId === 'your_integration_id_here') {
-      missingConfig.push('KOMBO_INTEGRATION_ID');
-    }
+  client = new Kombo({
+    apiKey,
+    server: 'eu',
+  });
+  
+  isInitialized = true;
+}
 
-    if (missingConfig.length > 0) {
-      console.warn(`Kombo client not configured. Missing: ${missingConfig.join(', ')}`);
-      return false;
-    }
-
-    return true;
+// Get the initialized client
+function getClient(): Kombo {
+  if (!isInitialized) {
+    initializeClient();
   }
-
-  private initializeClient(): void {
-    this.client = new Kombo({
-      apiKey: this.apiKey,
-      server: 'eu',
-    });
+  
+  if (!client) {
+    throw new Error('Kombo client not configured. Please set KOMBO_API_KEY and KOMBO_INTEGRATION_ID environment variables.');
   }
+  
+  return client;
+}
 
+// Get employees from Kombo API
+export async function getEmployees(
+  options: Omit<GetHrisEmployeesRequest, 'xIntegrationId'> = {}
+): Promise<KomboResponse<Employee[]>> {
+  const integrationId = process.env.KOMBO_INTEGRATION_ID || '';
+  const komboClient = getClient();
+  
+  const defaultOptions: GetHrisEmployeesRequest = {
+    xIntegrationId: integrationId,
+    pageSize: 100,
+    ...options
+  };
 
-  async getEmployees(options: Omit<GetHrisEmployeesRequest, 'xIntegrationId'> = {}): Promise<KomboResponse<Employee[]>> {
-    if (!this.isConfigured || !this.client) {
-      throw new Error('Kombo client not configured. Please set KOMBO_API_KEY and KOMBO_INTEGRATION_ID environment variables.');
-    }
+  try {
+    console.log('🔍 Making API call to Kombo...');
+    const result = await komboClient.employees.list(defaultOptions);
 
-    const defaultOptions: GetHrisEmployeesRequest = {
-      xIntegrationId: this.integrationId,
-      pageSize: 100,
-      ...options
-    };
-
-
-    try {
-      console.log('🔍 Making API call to Kombo...');
-      const result = await this.client.employees.list(
-        defaultOptions
-      ); 
-
-      // Convert PageIterator to array
-      const employees: Employee[] = [];
-      for await (const page of result) {
-        console.log('🔍 Page structure:', JSON.stringify(page, null, 2));
-        
-        // Type assertion to GetHrisEmployeesPositiveResponse
-        const response = page.result as GetHrisEmployeesPositiveResponse;
-        
-        if (response?.data?.results) {
-          console.log('🔍 Found results array with length:', response.data.results.length);
-          employees.push(...response.data.results.map(emp => ({
-            ...emp,
-            email: emp.workEmail
-          } as Employee)));
-        } else {
-          console.log('🔍 No results found in page structure');
-        }
-      }
+    // Convert PageIterator to array
+    const employees: Employee[] = [];
+    for await (const page of result) {
+      console.log('🔍 Page structure:', JSON.stringify(page, null, 2));
       
-      return {
-        success: true,
-        data: employees,
-        total: employees.length,
-        pagination: { count: employees.length } as PaginationInfo
-      };
-    } catch (error: any) {
-      console.error('Error fetching employees:', error);
-      throw new Error(`Failed to fetch employees: ${error.message || 'Unknown error'}`);
+      // Type assertion to GetHrisEmployeesPositiveResponse
+      const response = page.result as GetHrisEmployeesPositiveResponse;
+      
+      if (response?.data?.results) {
+        console.log('🔍 Found results array with length:', response.data.results.length);
+        employees.push(...response.data.results.map(emp => ({
+          ...emp,
+          email: emp.workEmail
+        } as Employee)));
+      } else {
+        console.log('🔍 No results found in page structure');
+      }
     }
-  }
-
-  isClientConfigured(): boolean {
-    return this.isConfigured;
-  }
-
-  getConfigurationStatus(): {
-    configured: boolean;
-    apiKeySet: boolean;
-    integrationIdSet: boolean;
-  } {
+    
     return {
-      configured: this.isConfigured,
-      apiKeySet: !!(this.apiKey && this.apiKey !== 'your_api_key_here'),
-      integrationIdSet: !!(this.integrationId && this.integrationId !== 'your_integration_id_here')
+      success: true,
+      data: employees,
+      total: employees.length,
+      pagination: { count: employees.length } as PaginationInfo
     };
+  } catch (error: any) {
+    console.error('Error fetching employees:', error);
+    throw new Error(`Failed to fetch employees: ${error.message || 'Unknown error'}`);
   }
 }
 
-// Export a singleton instance
-export const komboClient = new KomboClient();
+
+// Get configuration status
+export function getConfigurationStatus(): {
+  configured: boolean;
+  apiKeySet: boolean;
+} {
+  const apiKey = process.env.KOMBO_API_KEY || '';
+  const configured = validateConfiguration(apiKey);
+  
+  return {
+    configured,
+    apiKeySet: !!(apiKey && apiKey !== 'your_api_key_here')
+  };
+}
