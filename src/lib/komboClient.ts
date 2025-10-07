@@ -1,11 +1,12 @@
 import { Kombo } from 'kombo';
-import { GetHrisEmployeesRequest, GetHrisEmployeesResponse } from 'kombo/dist/commonjs/models/operations';
+import { GetHrisEmployeesRequest } from 'kombo/dist/commonjs/models/operations';
+import { GetHrisEmployeesPositiveResponse } from 'kombo/dist/commonjs/models/gethrisemployeespositiveresponse';
 
 export interface Employee {
   id: string;
-  firstName?: string;
-  lastName?: string;
-  email?: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
   [key: string]: any;
 }
 
@@ -67,7 +68,7 @@ export class KomboClient {
   private initializeClient(): void {
     this.client = new Kombo({
       apiKey: this.apiKey,
-      serverURL: 'https://api.kombo.dev/v1',
+      server: 'eu',
     });
   }
 
@@ -83,25 +84,27 @@ export class KomboClient {
       ...options
     };
 
+
     try {
       console.log('🔍 Making API call to Kombo...');
-      const result = await this.client.hris.getEmployees(
+      const result = await this.client.employees.list(
         defaultOptions
-      );
+      ); 
 
       // Convert PageIterator to array
       const employees: Employee[] = [];
       for await (const page of result) {
         console.log('🔍 Page structure:', JSON.stringify(page, null, 2));
-        if (page.result && 'data' in page.result && page.result.data && 'results' in page.result.data) {
-          console.log('🔍 Found results array with length:', page.result.data.results.length);
-          employees.push(...(page.result.data.results as any[]).map(emp => ({
-            id: emp.id,
-            firstName: emp.first_name,
-            lastName: emp.last_name,
-            email: emp.work_email,
-            ...emp
-          })));
+        
+        // Type assertion to GetHrisEmployeesPositiveResponse
+        const response = page.result as GetHrisEmployeesPositiveResponse;
+        
+        if (response?.data?.results) {
+          console.log('🔍 Found results array with length:', response.data.results.length);
+          employees.push(...response.data.results.map(emp => ({
+            ...emp,
+            email: emp.workEmail
+          } as Employee)));
         } else {
           console.log('🔍 No results found in page structure');
         }
@@ -115,73 +118,6 @@ export class KomboClient {
       };
     } catch (error: any) {
       console.error('Error fetching employees:', error);
-      throw new Error(`Failed to fetch employees: ${error.message || 'Unknown error'}`);
-    }
-  }
-
-  async getEmployeeById(employeeId: string): Promise<KomboResponse<Employee>> {
-    if (!this.isConfigured || !this.client) {
-      throw new Error('Kombo client not configured. Please set KOMBO_API_KEY and KOMBO_INTEGRATION_ID environment variables.');
-    }
-
-    try {
-      // First, get all employees and find the specific one
-      const result = await this.getEmployees();
-      
-      const employee = result.data.find(emp => emp.id === employeeId);
-      
-      if (!employee) {
-        throw new Error(`Employee not found with ID: ${employeeId}`);
-      }
-
-      return {
-        success: true,
-        data: employee
-      };
-    } catch (error: any) {
-      console.error('Error fetching employee:', error);
-      throw error;
-    }
-  }
-
-  async getEmployeesByPage(page: number = 1, pageSize: number = 100): Promise<KomboResponse<Employee[]>> {
-    if (!this.isConfigured || !this.client) {
-      throw new Error('Kombo client not configured. Please set KOMBO_API_KEY and KOMBO_INTEGRATION_ID environment variables.');
-    }
-
-    try {
-      const requestOptions: GetHrisEmployeesRequest = {
-        xIntegrationId: this.integrationId,
-        pageSize: pageSize,
-        cursor: page > 1 ? `page_${page}` : undefined
-      };
-      
-      const result = await this.client!.hris.getEmployees(requestOptions);
-      
-      // Convert PageIterator to array
-      const employees: Employee[] = [];
-      for await (const page of result) {
-        if (page.result && 'data' in page.result && page.result.data && 'results' in page.result.data) {
-          employees.push(...(page.result.data.results as any[]).map(emp => ({
-            id: emp.id,
-            firstName: emp.first_name,
-            lastName: emp.last_name,
-            email: emp.work_email,
-            ...emp
-          })));
-        }
-      }
-      
-      return {
-        success: true,
-        data: employees,
-        total: employees.length,
-        pagination: { count: employees.length } as PaginationInfo,
-        currentPage: page,
-        pageSize: pageSize
-      };
-    } catch (error: any) {
-      console.error('Error fetching employees by page:', error);
       throw new Error(`Failed to fetch employees: ${error.message || 'Unknown error'}`);
     }
   }
@@ -203,12 +139,5 @@ export class KomboClient {
   }
 }
 
-// Export a singleton instance with lazy initialization
-let _komboClient: KomboClient | null = null;
-
-export const komboClient = (): KomboClient => {
-  if (!_komboClient) {
-    _komboClient = new KomboClient();
-  }
-  return _komboClient;
-};
+// Export a singleton instance
+export const komboClient = new KomboClient();
